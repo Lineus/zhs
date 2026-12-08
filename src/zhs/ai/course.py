@@ -703,6 +703,7 @@ class AiCourseManager:
                         "knowledgePoint": knowledge.knowledge_name,
                     },
                     question_bank=question_bank,
+                    brute=homework_config.brute,
                     skip_input=skip_input,
                     reference_fetcher=fetch_reference,
                     reference_options_fetcher=fetch_reference_options,

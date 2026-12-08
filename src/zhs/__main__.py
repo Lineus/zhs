@@ -44,6 +44,8 @@ from zhs.cli.services.play_service import run_ai_by_str as _run_ai_by_str
 from zhs.cli.services.play_service import run_all as _run_all
 from zhs.cli.services.play_service import run_hike as _run_hike
 from zhs.cli.services.play_service import run_zhidao as _run_zhidao
+from zhs.cli.services.practice_service import run_ai_practice as _run_ai_practice
+from zhs.cli.services.practice_service import run_ai_practice_by_str as _run_ai_practice_by_str
 from zhs.config import AppConfig, ConfigManager
 from zhs.exceptions import SliderVerificationRequired
 from zhs.login import LoginManager
@@ -259,6 +261,7 @@ def homework(
     ai_class: int | None = typer.Option(None, "--ai-class", help="AI 课程 classId"),  # noqa: B008
     no_ai: bool = typer.Option(False, "--no-ai", help="不使用 AI 模型（随机生成）"),  # noqa: B008
     no_question_bank: bool = typer.Option(False, "--no-question-bank", help="不查询题库"),  # noqa: B008
+    brute: bool = typer.Option(False, "--brute", help="暴力模式：跳过 LLM，直接用平台标准答案"),  # noqa: B008
     homework_threshold: int | None = typer.Option(None, "--homework-threshold", help="满分阈值百分比(0-100)"),  # noqa: B008
     max_submit: int | None = typer.Option(None, "--max-submit", help="最大提交次数"),  # noqa: B008
     proxy: str | None = typer.Option(None, "--proxy", help="代理"),  # noqa: B008
@@ -281,6 +284,8 @@ def homework(
         config.ai.enabled = False
     if no_question_bank:
         config.question_bank.enabled = False
+    if brute:
+        config.homework.brute = True
     if homework_threshold is not None:
         config.homework.threshold = homework_threshold
     if max_submit is not None:
@@ -348,6 +353,7 @@ def exam(
     ai_class: int | None = typer.Option(None, "--ai-class", help="AI 课程 classId"),  # noqa: B008
     submit: bool = typer.Option(False, "--submit", help="答题后提交考试（默认不提交）"),  # noqa: B008
     no_question_bank: bool = typer.Option(False, "--no-question-bank", help="不查询题库"),  # noqa: B008
+    brute: bool = typer.Option(False, "--brute", help="暴力模式：跳过 LLM，直接用平台标准答案"),  # noqa: B008
     proxy: str | None = typer.Option(None, "--proxy", help="代理"),  # noqa: B008
     debug: bool = typer.Option(False, "-d", "--debug", help="调试模式"),  # noqa: B008
     console_log: bool = typer.Option(False, "--console-log", help="日志输出到控制台"),  # noqa: B008
@@ -361,6 +367,8 @@ def exam(
     # CLI 参数覆盖配置
     if no_question_bank:
         config.question_bank.enabled = False
+    if brute:
+        config.exam.brute = True
 
     from zhs.utils.display import msg_warn
 
@@ -398,6 +406,52 @@ def exam(
         raise typer.Exit(1)
 
     _run_ai_exam(session, config, ai_course, ai_class, submit)
+
+
+
+# ---------------------------------------------------------------------------
+# zhs practice
+# ---------------------------------------------------------------------------
+
+
+@app.command()
+def practice(
+    course: list[str] | None = typer.Option(None, "-c", "--course", help="AI 课程 ID，格式 courseId:classId"),  # noqa: B008
+    ai_course: int | None = typer.Option(None, "--ai-course", help="AI 课程 courseId"),  # noqa: B008
+    ai_class: int | None = typer.Option(None, "--ai-class", help="AI 课程 classId"),  # noqa: B008
+    count: int = typer.Option(10, "--count", help="每轮练习题数"),  # noqa: B008
+    times: int = typer.Option(1, "--times", help="连续刷几轮"),  # noqa: B008
+    brute: bool = typer.Option(False, "--brute", help="暴力模式：直取平台标准答案，不调用 LLM"),  # noqa: B008
+    proxy: str | None = typer.Option(None, "--proxy", help="代理"),  # noqa: B008
+    debug: bool = typer.Option(False, "-d", "--debug", help="调试模式"),  # noqa: B008
+    console_log: bool = typer.Option(False, "--console-log", help="日志输出到控制台"),  # noqa: B008
+) -> None:
+    """AI 课程刷题模式（practiceSea）"""
+    result = _load_config_and_session(debug, console_log, proxy)
+    if result is None:
+        raise typer.Exit(1)
+    config, session = result
+
+    from zhs.utils.display import msg_warn
+
+    if ai_course is not None or ai_class is not None:
+        if ai_course is None or ai_class is None:
+            print("--ai-course 与 --ai-class 必须同时指定")
+            raise typer.Exit(1)
+        _run_ai_practice(session, config, ai_course, ai_class, count, times, brute)
+        return
+
+    if course:
+        for c in course:
+            try:
+                _run_ai_practice_by_str(session, config, c, count, times, brute)
+            except Exception as e:
+                logger.error(f"课程 {c} 刷题失败: {e}")
+                print(f"课程 {c} 刷题失败: {e}")
+        return
+
+    print(msg_warn("刷题模式需要 -c <courseId:classId> 或 --ai-course + --ai-class 指定课程"))
+    raise typer.Exit(1)
 
 
 # ---------------------------------------------------------------------------

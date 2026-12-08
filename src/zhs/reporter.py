@@ -41,16 +41,29 @@ class ConsoleReporter:
     """默认报告器 — 委托给 zhs.utils.display 的现有函数"""
 
     def print(self, text: str = "") -> None:
-        print(text)
+        try:
+            print(text)
+        except OSError:
+            # stdout 管道已断开（WebUI 停止/终端关闭）时忽略，避免影响答题流程
+            pass
 
     def tree_print(self, text: str, depth: int = 0, enabled: bool = True) -> None:
-        _tree_print(text, depth=depth, enabled=enabled)
+        try:
+            _tree_print(text, depth=depth, enabled=enabled)
+        except OSError:
+            pass
 
     def progress(self, line: str) -> None:
-        print(f"\r{line}", end="", flush=True)
+        try:
+            print(f"\r{line}", end="", flush=True)
+        except OSError:
+            pass
 
     def wipe_line(self) -> None:
-        _wipe_line()
+        try:
+            _wipe_line()
+        except OSError:
+            pass
 
 
 class SilentReporter:

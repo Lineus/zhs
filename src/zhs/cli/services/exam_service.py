@@ -73,6 +73,7 @@ def run_ai_exam_direct(
             student_id=0,
             task_id="",
             question_bank=bank,
+            brute=config.exam.brute,
         )
         all_correct, correct, total = ctx.start(submit=submit)
         if submit:
@@ -162,6 +163,7 @@ def run_ai_exam(
                         student_id=student_id,
                         task_id=task_id,
                         question_bank=bank,
+                        brute=config.exam.brute,
                     )
                     all_correct, correct, total = ctx.start(submit=submit)
                     if submit:

@@ -60,6 +60,7 @@ class AiExamBase(ABC):
         cache: AiExamCache | None = None,
         question_bank: QuestionBankClient | None = None,
         reference_answers: dict[int, str] | None = None,
+        brute: bool = False,
     ) -> None:
         self._session = session
         self._course_id = course_id
@@ -73,6 +74,8 @@ class AiExamBase(ABC):
         self._question_bank = question_bank
         # 平台错题接口返回的标准答案（question_id -> result），优先级高于缓存
         self._reference_answers: dict[int, str] = reference_answers or {}
+        # 暴力模式：跳过 LLM，只用平台标准答案（缺失时回退缓存/随机）
+        self._brute = brute
 
         # 缓存（当前 exam 内存缓存，持久化通过 self._cache）
         self._answer_cache: dict[str, dict[str, Any]] = {}
@@ -92,13 +95,15 @@ class AiExamBase(ABC):
         self._progress_current = 0
         self._progress_sources: list[str] = []
 
-        # LLM 提供者（统一通过工厂创建）
-        self._provider: LLMProvider | None = LLMProviderFactory.create(
-            ai_config,
-            session=session,
-            course_id=str(course_id),
-            course_name=str(self._op_extra.get("courseName", "")) if self._op_extra else "",
-        )
+        # LLM 提供者（统一通过工厂创建）；暴力模式不初始化 LLM，避免任何 AI 调用
+        self._provider: LLMProvider | None = None
+        if not brute:
+            self._provider = LLMProviderFactory.create(
+                ai_config,
+                session=session,
+                course_id=str(course_id),
+                course_name=str(self._op_extra.get("courseName", "")) if self._op_extra else "",
+            )
 
     # --- 模板方法 ---
 
@@ -360,10 +365,38 @@ class AiExamBase(ABC):
 
     # --- 三级答案策略 ---
 
+    @property
+    def _reference_source(self) -> str:
+        """平台标准答案的来源标记（暴力模式加 brute- 前缀，便于日志统计）"""
+        return "brute-reference" if self._brute else "reference"
+
+    @property
+    def _cached_source(self) -> str:
+        """缓存答案的来源标记（暴力模式加 brute- 前缀，便于日志统计）"""
+        return "brute-cached" if self._brute else "cached"
+
+    @staticmethod
+    def _random_answer(question_type: int, choices: list[dict[str, Any]]) -> list[str]:
+        """随机兜底答案（不依赖 AI，暴力模式与普通模式的兜底共用）"""
+        if question_type == 3:
+            return ["未知"]
+        if question_type == 1 and choices:
+            return [str(random.choice(choices)["id"])]
+        if question_type == 2 and choices:
+            n = min(2, len(choices))
+            selected = random.sample(choices, n)
+            return [str(c["id"]) for c in selected]
+        if question_type == 14 and choices:
+            return [str(random.choice(choices)["id"])]
+        return []
+
     def _get_answer(self, question: QuestionContent) -> tuple[list[str], str]:
         """获取答案，返回 (答案列表, 来源标记)
 
         三级策略：1. 缓存命中 2. AI 生成 3. 兜底随机
+
+        暴力模式（brute=True）跳过 AI 生成，优先级为：
+        平台标准答案 → 缓存 → 随机兜底，来源标记带 brute- 前缀。
         """
         question_id = question.id
         question_type = question.question_type
@@ -373,28 +406,32 @@ class AiExamBase(ABC):
             platform_options = self._lookup_reference_option_answer(question)
             if platform_options:
                 logger.info(f"使用平台标准选项答案: question_id={question_id}")
-                return platform_options, "reference"
+                return platform_options, self._reference_source
 
         # 0b. 平台标准答案（填空题，含公式/图片的标准写法）
         if question_type in (3, 15):
             reference = self._lookup_reference_answer(question)
             if reference:
                 logger.info(f"使用平台标准答案: question_id={question_id}")
-                return [reference], "reference"
+                return [reference], self._reference_source
 
         # 1. 查缓存（exam 模块启用跨 exam 搜索，传清洗后的题目文本）
         question_text = extract_text(question.content) if self._cross_exam_search else ""
         cached = self._get_cached_answer(question_id, question_text, question)
         if cached is not None:
             self._cached_answer_ids.add(question_id)
-            return cached, "cached"
+            return cached, self._cached_source
 
         # 选项
         choices = [{"id": opt.id, "content": opt.content} for opt in question.option_vos]
 
         # 选项少于 2 个且非填空 → 选第一个
         if len(choices) < 2 and question_type != 3:
-            return [str(choices[0]["id"])], "cached"
+            return [str(choices[0]["id"])], "brute-random" if self._brute else "cached"
+
+        # 暴力模式：完全跳过 AI 生成，直接走随机兜底
+        if self._brute:
+            return self._random_answer(question_type, choices), "brute-random"
 
         # 2. AI 生成
         if self._provider is not None:
@@ -421,17 +458,7 @@ class AiExamBase(ABC):
                 logger.error(f"AI 生成答案失败: {e}")
 
         # 3. 兜底随机
-        if question_type == 3:
-            return ["未知"], "random"
-        elif question_type == 1 and choices:
-            return [str(random.choice(choices)["id"])], "random"
-        elif question_type == 2 and choices:
-            n = min(2, len(choices))
-            selected = random.sample(choices, n)
-            return [str(c["id"]) for c in selected], "random"
-        elif question_type == 14 and choices:
-            return [str(random.choice(choices)["id"])], "random"
-        return [], "random"
+        return self._random_answer(question_type, choices), "random"
 
     # --- 题库参考注入 ---
 
@@ -442,6 +469,9 @@ class AiExamBase(ABC):
         题库查询失败/无答案均不影响主流程，返回不含 题库参考 的 extra。
         """
         extra = dict(self._op_extra)
+        # 暴力模式不调用 LLM，题库参考没有意义，跳过查询避免无谓请求
+        if self._brute:
+            return extra
         if self._question_bank is not None:
             hint = self._query_question_bank(question, choices)
             if hint:
@@ -473,11 +503,11 @@ class AiExamBase(ABC):
         current = self._progress_current
         total = self._progress_total
 
-        # 来源统计
-        cache_count = self._progress_sources.count("cached")
-        reference_count = self._progress_sources.count("reference")
+        # 来源统计（暴力模式的来源标记带 brute- 前缀，合并统计）
+        cache_count = self._progress_sources.count("cached") + self._progress_sources.count("brute-cached")
+        reference_count = self._progress_sources.count("reference") + self._progress_sources.count("brute-reference")
         ai_count = sum(1 for s in self._progress_sources if s == "AI generated")
-        random_count = sum(1 for s in self._progress_sources if s == "random")
+        random_count = sum(1 for s in self._progress_sources if s in ("random", "brute-random"))
 
         # 来源标签
         source_parts: list[str] = []
@@ -492,13 +522,13 @@ class AiExamBase(ABC):
         source_str = " ".join(source_parts) if source_parts else ""
 
         # 当前题来源
-        if source == "reference":
+        if source in ("reference", "brute-reference"):
             cur_tag = styled("[ref]", _C.GREEN)
-        elif source == "cached":
+        elif source in ("cached", "brute-cached"):
             cur_tag = styled("[cache]", _C.CYAN)
         elif source == "AI generated":
             cur_tag = styled("[AI]", _C.BRIGHT_MAGENTA)
-        elif source == "random":
+        elif source in ("random", "brute-random"):
             cur_tag = styled("[random]", _C.YELLOW)
         elif source == "error":
             cur_tag = styled("[error]", _C.RED)

@@ -471,6 +471,13 @@ class HomeworkWorker:
         self._llm_degraded = "exhausted"
         return self._random_answer(question, wrong_options)
 
+    def _is_brute_mode(self) -> bool:
+        """是否启用暴力模式（跳过 LLM，直接用平台答案/排除法随机）
+
+        作业使用 homework.brute，知到考试覆盖为 exam.brute。
+        """
+        return self._config.homework.brute
+
     def _random_answer(
         self, question: HomeworkQuestion, wrong_options: list[WrongOption] | None = None
     ) -> int | str | None:
@@ -716,9 +723,9 @@ class HomeworkWorker:
         entry = self._cache.get(course_id, exam_id, question_key)
         ai_analysis = entry.ai_analysis if entry else None
 
-        # 题库参考预查询（仅当题库可用时，后续注入 LLM extra）
+        # 题库参考预查询（仅当题库可用且非暴力模式时，后续注入 LLM extra）
         bank_hint = ""
-        if self._question_bank is not None:
+        if self._question_bank is not None and not self._is_brute_mode():
             choices = [{"id": o.id, "content": o.content} for o in question.question_options]
             bank_hint = self._query_question_bank(question, choices)
 
@@ -739,6 +746,15 @@ class HomeworkWorker:
             logger.debug(f"题型={qt} 缓存排除: 总选项={len(options)}, 错误ID={wrong_ids}, 可用={available}")
             if len(available) == 1:
                 return available[0], "缓存排除直接"
+
+        # 暴力模式：跳过 LLM 与题库，直接用排除已知错误选项后的随机答案
+        if self._is_brute_mode():
+            answer = self._random_answer(question, wrong_options=wrong)
+            if answer is not None:
+                logger.debug(f"暴力模式随机答案: {answer}")
+                return answer, "暴力随机"
+            logger.warning(f"暴力模式下无法生成答案: question_key={question_key}, 题型={qt}")
+            return None, "无法生成"
 
         # 其他情况：调用 AI，传递错误选项和 AI 分析
         logger.debug(f"调用 LLM: wrong={wrong}, ai_analysis={ai_analysis[:50] if ai_analysis else None}")
@@ -818,6 +834,8 @@ class HomeworkWorker:
             return styled(base_source, _C.BRIGHT_MAGENTA) + bank_suffix
         elif base_source == "无LLM随机":
             return styled(base_source, _C.DIM) + bank_suffix
+        elif base_source == "暴力随机":
+            return styled(base_source, _C.YELLOW) + bank_suffix
         else:
             return styled(base_source, _C.WHITE) + bank_suffix
 

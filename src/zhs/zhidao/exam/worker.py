@@ -71,6 +71,10 @@ class ExamWorker(HomeworkWorker):
     ) -> None:
         super().__init__(session, config, cache, llm=llm, reporter=reporter, question_bank=question_bank)
 
+    def _is_brute_mode(self) -> bool:
+        """知到考试使用 exam.brute 开关（暴力模式：跳过 LLM，排除法随机）"""
+        return self._config.exam.brute
+
     def run_exam(self, exam: ExamInfo, recruit_id: str, school_id: str, submit: bool = False) -> int:
         """运行考试做题流程（doExam → 生成答案 → saveStudentAnswer → [可选] submit）
 

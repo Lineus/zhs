@@ -44,6 +44,7 @@ class HomeworkCtx(AiExamBase):
         reference_answers: dict[int, str] | None = None,
         reference_fetcher: Callable[[int], str | None] | None = None,
         reference_options_fetcher: Callable[[int], list[str]] | None = None,
+        brute: bool = False,
     ) -> None:
         super().__init__(
             session=session,
@@ -55,6 +56,7 @@ class HomeworkCtx(AiExamBase):
             progress_view=progress_view,
             question_bank=question_bank,
             reference_answers=reference_answers,
+            brute=brute,
         )
         self._knowledge_id = knowledge_id
         self._skip_input = skip_input
@@ -71,8 +73,8 @@ class HomeworkCtx(AiExamBase):
 
     @property
     def used_reference(self) -> bool:
-        """本次作业是否有题目使用了平台标准答案"""
-        return "reference" in self._progress_sources
+        """本次作业是否有题目使用了平台标准答案（含暴力模式的 brute-reference）"""
+        return "reference" in self._progress_sources or "brute-reference" in self._progress_sources
 
     def _lookup_reference_answer(self, question: QuestionContent) -> str | None:
         """优先使用平台下发的标准答案，其次按需调用平台接口查询

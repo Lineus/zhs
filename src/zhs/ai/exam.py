@@ -44,6 +44,7 @@ class ExamCtx(AiExamBase):
         student_id: int = 0,
         task_id: str = "",
         question_bank: QuestionBankClient | None = None,
+        brute: bool = False,
     ) -> None:
         super().__init__(
             session=session,
@@ -54,6 +55,7 @@ class ExamCtx(AiExamBase):
             op_extra=op_extra,
             progress_view=progress_view,
             question_bank=question_bank,
+            brute=brute,
         )
         self._class_id = class_id
         self._exam_config = exam_config

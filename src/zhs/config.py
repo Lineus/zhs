@@ -51,6 +51,7 @@ class HomeworkConfig(BaseModel):
         default=10, description="AI 课程作业最大尝试次数（0 = 不限，仍受停滞检测约束）"
     )
     ai_homework_max_stall: int = Field(default=3, description="AI 课程作业连续无提升多少次后停止（0 = 关闭停滞检测）")
+    brute: bool = Field(default=False, description="暴力模式：跳过 LLM，只用平台标准答案（含图片答案），缺答案时随机")
 
 
 class DisplayConfig(BaseModel):
@@ -141,6 +142,7 @@ class ExamConfig(BaseModel):
     save_nums: int = Field(default=5, description="每批保存答案的题目数量")
     delay_min: float = Field(default=3.0, description="每题保存后最小延迟（秒，缓存/随机答案用）")
     delay_max: float = Field(default=5.0, description="每题保存后最大延迟（秒，缓存/随机答案用）")
+    brute: bool = Field(default=False, description="暴力模式：跳过 LLM，只用平台标准答案（含图片答案），缺答案时随机")
 
 
 class QuestionBankConfig(BaseModel):
@@ -305,6 +307,8 @@ class ConfigManager:
                 hw_kwargs["ai_homework_max_attempts"] = hw["ai_homework_max_attempts"]
             if "ai_homework_max_stall" in hw:
                 hw_kwargs["ai_homework_max_stall"] = hw["ai_homework_max_stall"]
+            if "brute" in hw:
+                hw_kwargs["brute"] = hw["brute"]
             # 兼容旧版字段名（homework_delay_min 等）
             if "homework_delay_min" in hw:
                 hw_kwargs["delay_min"] = hw["homework_delay_min"]
