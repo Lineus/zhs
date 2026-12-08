@@ -121,6 +121,19 @@ class TestQueryHomework:
             result = manager.query_homework(100, 200, 1)
         assert result is None
 
+    def test_returns_none_on_empty_data(self, manager: AiCourseManager) -> None:
+        """data 为空 dict 时返回 None（未布置作业的知识点）"""
+        with patch.object(manager, "_ai_query", return_value={"data": {}}):
+            result = manager.query_homework(100, 200, 1)
+        assert result is None
+
+    def test_returns_none_on_null_exam_ids(self, manager: AiCourseManager) -> None:
+        """examTestId/paperId 为 null 时返回 None，不抛 pydantic 异常"""
+        payload: dict[str, Any] = {"data": {"examTestId": None, "paperId": None, "highMasteryScore": None}}
+        with patch.object(manager, "_ai_query", return_value=payload):
+            result = manager.query_homework(100, 200, 1)
+        assert result is None
+
 
 class TestCollectCompletedPpts:
     """_collect_completed_ppts"""
@@ -287,8 +300,14 @@ class TestRunHomeworkOnly:
 
         # exam.mastery_score >= 90 → 跳过
         exam = ExamInfo(exam_test_id=1, paper_id=2, mastery_score=95)
-        with patch.object(manager, "query_homework", return_value=exam):
+        with (
+            patch.object(manager, "query_homework", return_value=exam),
+            patch.object(manager, "_reporter") as mock_reporter,
+        ):
             manager._run_homework_only(100, 200, knowledge, theme, course_info, AIConfig(api_key="k"), homework_config)
+        text = mock_reporter.tree_print.call_args.args[0]
+        assert "跳过(作业已达标)" in text
+        assert "95分" in text
 
     def test_skips_when_no_exam(self, manager: AiCourseManager) -> None:
         """无作业时跳过"""
@@ -297,8 +316,14 @@ class TestRunHomeworkOnly:
         course_info = AiCourseInfo(course_name="课程1")
         homework_config = HomeworkConfig(ai_homework_threshold=90)
 
-        with patch.object(manager, "query_homework", return_value=None):
+        with (
+            patch.object(manager, "query_homework", return_value=None),
+            patch.object(manager, "_reporter") as mock_reporter,
+        ):
             manager._run_homework_only(100, 200, knowledge, theme, course_info, AIConfig(api_key="k"), homework_config)
+        text = mock_reporter.tree_print.call_args.args[0]
+        assert "跳过(暂无作业)" in text
+        assert "无分" not in text
 
     def test_skips_when_no_paper_id(self, manager: AiCourseManager) -> None:
         """无 paper_id 时跳过"""

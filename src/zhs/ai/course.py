@@ -131,7 +131,14 @@ class AiCourseManager:
         }
         try:
             result = self._ai_query(url, data)
-            return ExamInfo.model_validate(result["data"])
+            payload = result.get("data") if isinstance(result, dict) else None
+            exam_test_id = payload.get("examTestId") if isinstance(payload, dict) else None
+            paper_id = payload.get("paperId") if isinstance(payload, dict) else None
+            if exam_test_id is None or paper_id is None:
+                # 未布置/未开放作业的知识点返回空 data 或 examTestId/paperId=null，属正常业务态，不按错误处理
+                logger.debug(f"知识点 {knowledge_id} 暂无作业数据（questions-paper 无有效 examTestId/paperId）")
+                return None
+            return ExamInfo.model_validate(payload)
         except Exception as e:
             logger.error(f"查询作业信息失败: {e}")
             return None
@@ -577,12 +584,16 @@ class AiCourseManager:
         from zhs.ai.ppt import PptConverter
 
         exam = self.query_homework(course_id, class_id, knowledge.knowledge_id)
-        homework_done = exam is None or not exam.paper_id or exam.mastery_score >= homework_config.ai_homework_threshold
-        if homework_done:
+        if exam is None or not exam.paper_id:
             self._reporter.tree_print(
-                msg_skip(
-                    f"跳过(作业已达标): {knowledge.knowledge_name} (作业={exam.mastery_score if exam else '无'}分)"
-                ),
+                msg_skip(f"跳过(暂无作业): {knowledge.knowledge_name}"),
+                depth=2,
+                enabled=True,
+            )
+            return
+        if exam.mastery_score >= homework_config.ai_homework_threshold:
+            self._reporter.tree_print(
+                msg_skip(f"跳过(作业已达标): {knowledge.knowledge_name} (作业={exam.mastery_score}分)"),
                 depth=2,
                 enabled=True,
             )
